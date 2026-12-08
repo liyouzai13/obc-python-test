@@ -1,0 +1,50 @@
+
+name: Build Python Exe
+on:
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install
+        shell: bash
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install pyinstaller
+          if [ -f requirements.txt ]; then python -m pip install -r requirements.txt || true; fi
+          if [ -f pyproject.toml ]; then python -m pip install . || true; fi
+          if [ -f setup.py ]; then python -m pip install . || true; fi
+      - name: Build
+        shell: bash
+        run: |
+          set -e
+          ENTRY=''
+          for f in main.py app.py cli.py __main__.py; do
+            if [ -f "$f" ]; then ENTRY=$f; break; fi
+          done
+          if [ -z "$ENTRY" ] && [ -f pyproject.toml ]; then
+            MOD=$(grep -A30 '\[project.scripts\]' pyproject.toml | grep -E '^[A-Za-z0-9_.-]+ *=' | head -1 | grep -o '"[^"]*"' | tr -d '"' | cut -d: -f1)
+            if [ -n "$MOD" ]; then ENTRY=$(echo "$MOD" | tr '.' '/').py; fi
+          fi
+          if [ -z "$ENTRY" ]; then echo '没有找到可执行入口（main.py / app.py / cli.py / pyproject scripts 都没有），这个仓库多半是库不是程序'; exit 1; fi
+          if [ ! -f "$ENTRY" ]; then echo "entry not found: $ENTRY"; exit 1; fi
+          echo "entry: $ENTRY"
+          pyinstaller --onefile --noconfirm --name app "$ENTRY"
+          ls -lh dist
+      - name: Pick exe
+        shell: bash
+        run: |
+          set -e
+          EXE=$(ls -S dist/*.exe 2>/dev/null | head -1)
+          if [ -z "$EXE" ]; then echo 'no exe produced'; exit 1; fi
+          cp "$EXE" app.exe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: native-bin
+          path: app.exe
+          retention-days: 7
